@@ -1,23 +1,38 @@
 // ==UserScript==
 // @name         Torn Targets Helper
 // @namespace    torn-targets-helper
-// @version      1.2
-// @description  Target icon in the header that opens your targets list, plus a live chain countdown shown on the targets list page (via the official Torn API).
+// @version      1.4
+// @description  Target icon in the header that opens your targets list, plus a live chain countdown shown on the targets list page (via the official Torn API). Press and hold (or right-click) the target icon to set your API key.
 // @match        https://www.torn.com/*
 // @run-at       document-end
-// @grant        none
+// @grant        GM_getValue
+// @grant        GM_setValue
+// @grant        unsafeWindow
 // ==/UserScript==
 
 (function () {
   'use strict';
 
   // ---- API key -----------------------------------------------------------
-  // Torn PDA replaces the placeholder below with your own key.
-  // On other setups the key saved by the Find Target loader (localStorage) is used.
-  let API_KEY = '###PDA-APIKEY###';
-  if (!API_KEY || API_KEY.startsWith('###')) {
-    try { API_KEY = localStorage.getItem('ht_api_key') || ''; } catch (e) { API_KEY = ''; }
+  // Nothing to edit here. Press and hold (or right-click) the target icon to enter your key.
+  // Order used: Torn PDA's own key, then the key you entered, then the Find Target loader's key.
+  const PDA_KEY = '###PDA-APIKEY###';
+  const HAS_PDA_KEY = !!PDA_KEY && !PDA_KEY.startsWith('###');
+  const KEY_SLOT = 'tth_api_key';
+  const hasGM = typeof GM_getValue === 'function' && typeof GM_setValue === 'function';
+  function readSavedKey() {
+    try { return (hasGM ? GM_getValue(KEY_SLOT, '') : localStorage.getItem(KEY_SLOT)) || ''; } catch (e) { return ''; }
   }
+  function writeSavedKey(key) {
+    try { if (hasGM) GM_setValue(KEY_SLOT, key); else localStorage.setItem(KEY_SLOT, key); } catch (e) {}
+  }
+  function resolveKey() {
+    if (HAS_PDA_KEY) return PDA_KEY;
+    const saved = readSavedKey();
+    if (saved) return saved;
+    try { return localStorage.getItem('ht_api_key') || ''; } catch (e) { return ''; }
+  }
+  let API_KEY = resolveKey();
 
   // ---- targets-list shortcut (global header, every page) -------------------
   // A small target icon in the header row that opens your Torn targets list.
@@ -37,7 +52,8 @@
   const LINK_CENTER_PCT = 44;   // horizontal centre, as a % of screen width
   const LINK_BASE =
     'z-index:2147483646;margin:0;padding:0;width:30px;height:30px;display:flex;align-items:center;' +
-    'justify-content:center;background:transparent;border:0;color:#aeaeae;cursor:pointer;text-decoration:none;';
+    'justify-content:center;background:transparent;border:0;color:#aeaeae;cursor:pointer;text-decoration:none;' +
+    '-webkit-touch-callout:none;-webkit-user-select:none;user-select:none;';
   // The header can be pushed down by banners other scripts add at the top of the page (shop counter,
   // retribution list), so measure where it actually is instead of assuming it starts at the top.
   function phoneStyle() {
@@ -60,7 +76,9 @@
   // Torn PDA is left exactly as before.
   const DESKTOP_GAP_PX = 49;    // space between the avatar and the target icon
   const DESKTOP_ICON_PX = 24;   // drawn size, to match the other header icons
-  const isPDA = () => !!window.flutter_inappwebview;
+  // With @grant set, Tampermonkey sandboxes the script, so page globals are read through unsafeWindow.
+  const pageWindow = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
+  const isPDA = () => !!(pageWindow.flutter_inappwebview || window.flutter_inappwebview);
   function setIconSize(px) {
     const svg = linkIcon.firstElementChild;
     if (svg.getAttribute('width') !== String(px)) { svg.setAttribute('width', px); svg.setAttribute('height', px); }
@@ -112,6 +130,46 @@
     'position:fixed;bottom:14px;left:10px;z-index:2147483646;padding:6px 12px;' +
     'border-radius:14px;background:#1a1a1a;border:1px solid #555;font:bold 14px sans-serif;color:#fff;' +
     'white-space:nowrap;pointer-events:none;';
+  function askForKey() {
+    if (HAS_PDA_KEY) { alert('Torn PDA is supplying your API key, so there is nothing to set here.'); return; }
+    const entry = prompt(
+      'Torn API key for the chain timer (16 characters).\n' +
+      'Type CLEAR to remove the key you saved here.', '');
+    if (entry === null) return;
+    const key = entry.trim();
+    if (!key) return;
+    if (key.toUpperCase() === 'CLEAR') writeSavedKey('');
+    else if (/^[A-Za-z0-9]{16}$/.test(key)) writeSavedKey(key);
+    else { alert('That does not look like a Torn API key. Nothing was changed.'); return; }
+    API_KEY = resolveKey();
+    chainDeadline = null;
+    chainValue = '';
+    chainState = 'loading';
+    chainLastFetch = 0;
+    ensureChain();
+  }
+  // Target icon: a normal tap opens the targets list (asking for a key first if there is none).
+  // Press and hold, or right-click, to change or remove the key at any time.
+  const HOLD_MS = 600;
+  let pressedAt = 0, askedAt = 0;
+  function askOnce() {
+    if (Date.now() - askedAt < 1000) return; // one long press can fire both events below
+    askForKey();
+    askedAt = Date.now();
+  }
+  linkIcon.title = 'My targets (hold or right-click to set API key)';
+  linkIcon.addEventListener('pointerdown', () => { pressedAt = Date.now(); });
+  linkIcon.addEventListener('contextmenu', (e) => { e.preventDefault(); pressedAt = 0; askOnce(); });
+  linkIcon.addEventListener('click', (e) => {
+    const held = pressedAt && Date.now() - pressedAt >= HOLD_MS;
+    pressedAt = 0;
+    if (held) { e.preventDefault(); askOnce(); return; }
+    if (Date.now() - askedAt < 1000) { e.preventDefault(); return; }
+    if (API_KEY) return;
+    e.preventDefault();
+    askForKey();
+    if (!onTargetsPage()) location.href = TARGETS_URL;
+  });
   function onTargetsPage() {
     return location.pathname.includes('page.php') && /[?&]sid=list/.test(location.search) && /[?&]type=targets/.test(location.search);
   }
@@ -119,12 +177,15 @@
     if (chainFetching || !API_KEY) return;
     chainFetching = true;
     chainLastFetch = Date.now();
+    const usedKey = API_KEY;
     try {
       // The API serves identical requests from a 30 second cache, so a changing `timestamp` makes each lookup fresh.
-      const r = await fetch('https://api.torn.com/user/?selections=bars&key=' + API_KEY + '&timestamp=' + Math.floor(Date.now() / 1000));
+      const r = await fetch('https://api.torn.com/user/?selections=bars&key=' + usedKey + '&timestamp=' + Math.floor(Date.now() / 1000));
       const j = await r.json();
       const c = j && !j.error && (j.chain || (j.bars && j.bars.chain));
-      if (!c) {
+      if (usedKey !== API_KEY) {
+        chainLastFetch = 0; // the key changed while waiting, so ask again
+      } else if (!c) {
         chainState = 'error';
       } else {
         let left = +c.timeout || 0;
@@ -146,14 +207,14 @@
     if (API_KEY && !chainFetching && Date.now() - chainLastFetch >= CHAIN_POLL_MS) fetchChain();
     const left = chainDeadline === null ? 0 : Math.ceil((chainDeadline - Date.now()) / 1000);
     let text, color = '#fff';
-    if (!API_KEY) { text = 'Chain: no API key'; color = '#fc6'; }
+    if (!API_KEY) { text = 'Chain: no API key (tap target icon)'; color = '#fc6'; }
     else if (left > 0) {
       const p2 = (n) => String(n).padStart(2, '0');
       text = 'Chain ' + (chainValue ? chainValue + ' · ' : '') + Math.floor(left / 60) + ':' + p2(left % 60);
       if (left < CHAIN_WARN_SECONDS) color = '#ff5b5b';
     }
     else if (chainState === 'loading') { text = 'Chain: …'; color = '#999'; }
-    else if (chainState === 'error') { text = 'Chain: API error'; color = '#fc6'; }
+    else if (chainState === 'error') { text = 'Chain: API error (hold target icon to change key)'; color = '#fc6'; }
     else { text = 'Chain: none'; color = '#999'; }
     if (chainBox.textContent !== text) chainBox.textContent = text;
     chainBox.style.color = color;
