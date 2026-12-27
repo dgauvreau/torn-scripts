@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Torn Targets Helper
 // @namespace    torn-targets-helper
-// @version      1.1
+// @version      1.2
 // @description  Target icon in the header that opens your targets list, plus a live chain countdown shown on the targets list page (via the official Torn API).
 // @match        https://www.torn.com/*
 // @run-at       document-end
@@ -55,18 +55,30 @@
     return 'position:' + pos + ';top:' + top + 'px;left:calc(' + LINK_CENTER_PCT + '% - 15px);' + LINK_BASE;
   }
 
-  // Desktop layout: just right of the avatar at the end of the header toolbar.
+  // Desktop layout: in the header toolbar, one icon slot to the right of the avatar, which leaves the
+  // slot next to the avatar free for other add-ons. Raise or lower DESKTOP_GAP_PX to slide the icon.
+  // Torn PDA is left exactly as before.
+  const DESKTOP_GAP_PX = 49;    // space between the avatar and the target icon
+  const DESKTOP_ICON_PX = 24;   // drawn size, to match the other header icons
+  const isPDA = () => !!window.flutter_inappwebview;
+  function setIconSize(px) {
+    const svg = linkIcon.firstElementChild;
+    if (svg.getAttribute('width') !== String(px)) { svg.setAttribute('width', px); svg.setAttribute('height', px); }
+  }
   function linkStyle() {
+    setIconSize(18);
     const av = document.querySelector('ul.toolbar li.avatar');
     if (!av) return phoneStyle();
     const r = av.getBoundingClientRect();
-    if (!r.width || r.right + 4 + 30 > window.innerWidth - 4) return phoneStyle();
+    const gap = isPDA() ? 4 : DESKTOP_GAP_PX;
+    if (!r.width || r.right + gap + 30 > window.innerWidth - 4) return phoneStyle();
+    if (!isPDA()) setIconSize(DESKTOP_ICON_PX);
     let fixed = false;
     for (let e = av; e && e !== document.documentElement; e = e.parentElement) {
       if (getComputedStyle(e).position === 'fixed') { fixed = true; break; }
     }
     const top = Math.round(r.top + (r.height - 30) / 2) + (fixed ? 0 : window.scrollY);
-    const left = Math.round(r.right + 4) + (fixed ? 0 : window.scrollX);
+    const left = Math.round(r.right + gap) + (fixed ? 0 : window.scrollX);
     return 'position:' + (fixed ? 'fixed' : 'absolute') + ';top:' + top + 'px;left:' + left + 'px;' + LINK_BASE;
   }
 
