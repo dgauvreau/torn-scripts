@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TornTweaks
 // @namespace    torn-tweaks
-// @version      1.1
+// @version      1.2
 // @description  Small Torn add-ons you can switch on or off: a targets-list icon, a live chain countdown and a city shop purchase counter. Press and hold (or right-click) the header icon for settings.
 // @match        https://www.torn.com/*
 // @run-at       document-end
@@ -150,16 +150,8 @@
     'position:fixed;bottom:14px;left:10px;z-index:2147483646;padding:6px 12px;' +
     'border-radius:14px;background:#1a1a1a;border:1px solid #555;font:bold 14px sans-serif;color:#fff;' +
     'white-space:nowrap;pointer-events:none;';
-  function askForKey() {
-    const entry = prompt(
-      'Torn API key for the chain timer (16 characters).\n' +
-      'Type CLEAR to remove the key you saved here.', '');
-    if (entry === null) return;
-    const key = entry.trim();
-    if (!key) return;
-    if (key.toUpperCase() === 'CLEAR') save(KEY_SLOT, '');
-    else if (/^[A-Za-z0-9]{16}$/.test(key)) save(KEY_SLOT, key);
-    else { alert('That does not look like a Torn API key. Nothing was changed.'); return; }
+  function setChainKey(key) {
+    save(KEY_SLOT, key);
     API_KEY = resolveKey();
     chainDeadline = null;
     chainValue = '';
@@ -167,6 +159,9 @@
     chainLastFetch = 0;
     ensureChain();
   }
+  // Opens Torn's "add new key" form pre-filled for the chain timer (user > bars).
+  const CHAIN_KEY_URL = 'https://www.torn.com/preferences.php#tab=api?step=addNewKey&user=bars&title=TornTweaks';
+
   // ---- settings panel ------------------------------------------------------
   let panel = null;
   function closePanel() { if (panel) { panel.remove(); panel = null; } }
@@ -176,6 +171,46 @@
     if (text) e.textContent = text;
     return e;
   }
+  // One API key field: paste and Save, or Remove. A saved key is never shown back.
+  function keyField(o) {
+    const wrap = makeEl('div', 'margin-top:12px;border-top:1px solid #444;padding-top:10px;');
+    wrap.appendChild(makeEl('div', 'font-weight:bold;', o.label));
+    const state = makeEl('div', 'color:#999;font-size:12px;');
+    wrap.appendChild(state);
+    const show = (message) => { state.textContent = message || (o.hasKey() ? 'A key is saved' : 'No key saved'); };
+    if (o.fixed) { show(o.fixed); return wrap; }
+    const link = makeEl('a', 'display:inline-block;margin:4px 0;color:#8cf;font-size:12px;', 'Create this key on Torn');
+    link.href = o.url;
+    wrap.appendChild(link);
+    const input = makeEl('input', 'display:block;width:100%;box-sizing:border-box;margin:2px 0;padding:6px 8px;background:#111;' +
+      'color:#eee;border:1px solid #777;border-radius:6px;font:13px monospace;');
+    input.type = 'password';
+    input.id = o.id;
+    input.placeholder = 'Paste the 16-character key';
+    input.autocomplete = 'new-password'; // keeps the browser from filling in a site password
+    input.spellcheck = false;
+    wrap.appendChild(input);
+    const submit = () => {
+      const key = input.value.trim();
+      if (!/^[A-Za-z0-9]{16}$/.test(key)) { show('That does not look like a Torn API key. Nothing was changed.'); return; }
+      o.set(key);
+      input.value = '';
+      show('Key saved');
+    };
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') submit(); });
+    const saveKeyButton = makeEl('button', BUTTON_CSS, 'Save key');
+    saveKeyButton.type = 'button';
+    saveKeyButton.addEventListener('click', submit);
+    const remove = makeEl('button', BUTTON_CSS, 'Remove key');
+    remove.type = 'button';
+    remove.addEventListener('click', () => { o.set(''); input.value = ''; show('Key removed'); });
+    wrap.appendChild(saveKeyButton);
+    wrap.appendChild(remove);
+    show();
+    return wrap;
+  }
+  const BUTTON_CSS = 'padding:6px 12px;margin:6px 8px 0 0;border-radius:6px;border:1px solid #666;' +
+    'background:#333;color:#eee;cursor:pointer;';
   function openPanel() {
     closePanel();
     panel = makeEl('div', 'position:fixed;inset:0;z-index:2147483647;background:rgba(0,0,0,.6);display:flex;' +
@@ -207,20 +242,16 @@
       row.appendChild(words);
       box.appendChild(row);
     });
-    const button = 'padding:7px 12px;margin:8px 8px 0 0;border-radius:6px;border:1px solid #666;' +
-      'background:#333;color:#eee;cursor:pointer;';
-    const status = () => (HAS_PDA_KEY ? 'Chain timer key: supplied by Torn PDA' : API_KEY ? 'Chain timer key: saved' : 'Chain timer key: not set');
-    const keyLine = makeEl('div', 'margin-top:8px;color:#999;font-size:12px;', status());
-    box.appendChild(keyLine);
-    box.appendChild(makeEl('div', 'color:#999;font-size:12px;',
-      shopCounter.hasKey() ? 'Shop counter key: saved (tap its banner to change)' : 'Shop counter key: not set (add it on any shop page)'));
-    if (!HAS_PDA_KEY) {
-      const keyButton = makeEl('button', button, 'Set chain timer key');
-      keyButton.type = 'button';
-      keyButton.addEventListener('click', () => { askForKey(); keyLine.textContent = status(); });
-      box.appendChild(keyButton);
-    }
-    const done = makeEl('button', button, 'Close');
+    box.appendChild(keyField({
+      id: 'tt-chain-key', label: 'Chain timer API key', url: CHAIN_KEY_URL,
+      fixed: HAS_PDA_KEY ? 'Supplied by Torn PDA' : '',
+      hasKey: () => !!API_KEY, set: setChainKey,
+    }));
+    box.appendChild(keyField({
+      id: 'tt-shop-key', label: 'Shop counter API key (log access)', url: shopCounter.keyUrl,
+      hasKey: shopCounter.hasKey, set: shopCounter.setKey,
+    }));
+    const done = makeEl('button', BUTTON_CSS, 'Close');
     done.type = 'button';
     done.addEventListener('click', closePanel);
     box.appendChild(done);
@@ -282,14 +313,14 @@
     if (API_KEY && !chainFetching && Date.now() - chainLastFetch >= CHAIN_POLL_MS) fetchChain();
     const left = chainDeadline === null ? 0 : Math.ceil((chainDeadline - Date.now()) / 1000);
     let text, color = '#fff';
-    if (!API_KEY) { text = 'Chain: no API key (hold header icon to set one)'; color = '#fc6'; }
+    if (!API_KEY) { text = 'Chain: no API key (right-click or hold the header icon)'; color = '#fc6'; }
     else if (left > 0) {
       const p2 = (n) => String(n).padStart(2, '0');
       text = 'Chain ' + (chainValue ? chainValue + ' · ' : '') + Math.floor(left / 60) + ':' + p2(left % 60);
       if (left < CHAIN_WARN_SECONDS) color = '#ff5b5b';
     }
     else if (chainState === 'loading') { text = 'Chain: …'; color = '#999'; }
-    else if (chainState === 'error') { text = 'Chain: API error (hold header icon to change key)'; color = '#fc6'; }
+    else if (chainState === 'error') { text = 'Chain: API error (right-click or hold the header icon)'; color = '#fc6'; }
     else { text = 'Chain: none'; color = '#999'; }
     if (chainBox.textContent !== text) chainBox.textContent = text;
     chainBox.style.color = color;
@@ -521,6 +552,16 @@
     cancelBtn.addEventListener('click', (e) => { e.stopPropagation(); setup.style.display = 'none'; });
     keyInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') submitKey(); });
 
+    // Used by the settings window; an empty key removes the saved one.
+    function setKey(k) {
+      API_KEY = k;
+      save(KEY_SLOT, k);
+      setup.style.display = 'none';
+      diag.style.display = 'none';
+      shopTypes = null; typesTried = false; learnedIds = [];
+      if (started) { banner.textContent = '🛒 Checking shop purchases…'; refresh(true); }
+    }
+
     function ensureUI() {
       const host = document.body || document.documentElement;
       if (!host) return;
@@ -669,6 +710,6 @@
       }, 1000);
     }
     sync();
-    return { sync, hasKey: () => !!API_KEY };
+    return { sync, setKey, keyUrl: KEY_URL, hasKey: () => !!API_KEY };
   })();
 })();
