@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TornTweaks
 // @namespace    torn-tweaks
-// @version      1.2
+// @version      1.3
 // @description  Small Torn add-ons you can switch on or off: a targets-list icon, a live chain countdown and a city shop purchase counter. Press and hold (or right-click) the header icon for settings.
 // @match        https://www.torn.com/*
 // @run-at       document-end
@@ -60,7 +60,8 @@
   function dressIcon() {
     const on = settings.targetIcon;
     const label = on ? 'My targets (hold or right-click for TornTweaks settings)' : 'TornTweaks settings';
-    linkIcon.innerHTML = on ? TARGET_SVG : GEAR_SVG;
+    linkIcon.innerHTML = (on ? TARGET_SVG : GEAR_SVG) +
+      '<span style="display:none;pointer-events:none">' + (on ? 'Targets' : 'TornTweaks') + '</span>';
     linkIcon.title = label;
     linkIcon.setAttribute('aria-label', label);
     linkIcon.dataset.st = ''; // restyle, so the size is applied to the new drawing
@@ -91,11 +92,17 @@
     return 'position:' + pos + ';top:' + top + 'px;left:calc(' + LINK_CENTER_PCT + '% - 15px);' + LINK_BASE;
   }
 
-  // Desktop layout: in the header toolbar, one icon slot to the right of the avatar, which leaves the
-  // slot next to the avatar free for other add-ons. Raise or lower DESKTOP_GAP_PX to slide the icon.
-  // Torn PDA is left exactly as before.
-  const DESKTOP_GAP_PX = 49;    // space between the avatar and the target icon
-  const DESKTOP_ICON_PX = 24;   // drawn size, to match the other header icons
+  // Desktop browsers: a small labelled button pinned to the top-left corner of the window, so it stays in
+  // reach on every page (including after an attack) however far you scroll. It is kept narrow to fit in the
+  // margin beside the Torn logo. Raise or lower these to move it. Torn PDA keeps its place in the header.
+  const DESKTOP_TOP_PX = 8;     // distance from the top of the window
+  const DESKTOP_LEFT_PX = 8;    // distance from the left edge of the window
+  const DESKTOP_MIN_WIDTH = 1150;  // narrower windows have no margin, so they use the header placement
+  const DESKTOP_STYLE =
+    'position:fixed;top:' + DESKTOP_TOP_PX + 'px;left:' + DESKTOP_LEFT_PX + 'px;z-index:2147483646;margin:0;' +
+    'box-sizing:border-box;width:56px;padding:5px 0;display:flex;flex-direction:column;gap:2px;align-items:center;' +
+    'background:#1a1a1a;border:1px solid #666;border-radius:10px;color:#ddd;font:bold 10px sans-serif;' +
+    'cursor:pointer;text-decoration:none;user-select:none;';
   // With @grant set, Tampermonkey sandboxes the script, so page globals are read through unsafeWindow.
   const pageWindow = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
   const isPDA = () => !!(pageWindow.flutter_inappwebview || window.flutter_inappwebview);
@@ -105,12 +112,18 @@
   }
   function linkStyle() {
     setIconSize(18);
+    const label = linkIcon.lastElementChild;
+    label.style.display = 'none';
     const av = document.querySelector('ul.toolbar li.avatar');
+    const r = av && av.getBoundingClientRect();
+    if (!isPDA() && window.innerWidth >= DESKTOP_MIN_WIDTH) {
+      // The gear's longer name would not fit, so only the targets button is labelled.
+      if (settings.targetIcon) label.style.display = 'block';
+      return DESKTOP_STYLE;
+    }
     if (!av) return phoneStyle();
-    const r = av.getBoundingClientRect();
-    const gap = isPDA() ? 4 : DESKTOP_GAP_PX;
+    const gap = 4;
     if (!r.width || r.right + gap + 30 > window.innerWidth - 4) return phoneStyle();
-    if (!isPDA()) setIconSize(DESKTOP_ICON_PX);
     let fixed = false;
     for (let e = av; e && e !== document.documentElement; e = e.parentElement) {
       if (getComputedStyle(e).position === 'fixed') { fixed = true; break; }
