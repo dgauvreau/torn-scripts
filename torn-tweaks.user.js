@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TornTweaks
 // @namespace    torn-tweaks
-// @version      1.3
+// @version      1.4
 // @description  Small Torn add-ons you can switch on or off: a targets-list icon, a live chain countdown and a city shop purchase counter. Press and hold (or right-click) the header icon for settings.
 // @match        https://www.torn.com/*
 // @run-at       document-end
@@ -60,8 +60,7 @@
   function dressIcon() {
     const on = settings.targetIcon;
     const label = on ? 'My targets (hold or right-click for TornTweaks settings)' : 'TornTweaks settings';
-    linkIcon.innerHTML = (on ? TARGET_SVG : GEAR_SVG) +
-      '<span style="display:none;pointer-events:none">' + (on ? 'Targets' : 'TornTweaks') + '</span>';
+    linkIcon.innerHTML = on ? TARGET_SVG : GEAR_SVG;
     linkIcon.title = label;
     linkIcon.setAttribute('aria-label', label);
     linkIcon.dataset.st = ''; // restyle, so the size is applied to the new drawing
@@ -92,17 +91,13 @@
     return 'position:' + pos + ';top:' + top + 'px;left:calc(' + LINK_CENTER_PCT + '% - 15px);' + LINK_BASE;
   }
 
-  // Desktop browsers: a small labelled button pinned to the top-left corner of the window, so it stays in
-  // reach on every page (including after an attack) however far you scroll. It is kept narrow to fit in the
-  // margin beside the Torn logo. Raise or lower these to move it. Torn PDA keeps its place in the header.
-  const DESKTOP_TOP_PX = 8;     // distance from the top of the window
-  const DESKTOP_LEFT_PX = 8;    // distance from the left edge of the window
-  const DESKTOP_MIN_WIDTH = 1150;  // narrower windows have no margin, so they use the header placement
-  const DESKTOP_STYLE =
-    'position:fixed;top:' + DESKTOP_TOP_PX + 'px;left:' + DESKTOP_LEFT_PX + 'px;z-index:2147483646;margin:0;' +
-    'box-sizing:border-box;width:56px;padding:5px 0;display:flex;flex-direction:column;gap:2px;align-items:center;' +
-    'background:#1a1a1a;border:1px solid #666;border-radius:10px;color:#ddd;font:bold 10px sans-serif;' +
-    'cursor:pointer;text-decoration:none;user-select:none;';
+  // Desktop browsers: the icon sits at the right end of the "Information" bar in the left sidebar, so it takes
+  // no extra space. Pages without that bar use the header toolbar, one slot to the right of the avatar.
+  // Torn PDA keeps its place in the header.
+  const SIDEBAR_MIN_WIDTH = 784;  // narrower windows use the phone layout, which has no sidebar
+  const SIDEBAR_INSET_PX = 6;     // space between the icon and the right end of the bar
+  const DESKTOP_GAP_PX = 49;      // header fallback: space between the avatar and the icon
+  const DESKTOP_ICON_PX = 24;     // header fallback: drawn size, to match the other header icons
   // With @grant set, Tampermonkey sandboxes the script, so page globals are read through unsafeWindow.
   const pageWindow = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
   const isPDA = () => !!(pageWindow.flutter_inappwebview || window.flutter_inappwebview);
@@ -110,27 +105,39 @@
     const svg = linkIcon.firstElementChild;
     if (svg.getAttribute('width') !== String(px)) { svg.setAttribute('width', px); svg.setAttribute('height', px); }
   }
-  function linkStyle() {
-    setIconSize(18);
-    const label = linkIcon.lastElementChild;
-    label.style.display = 'none';
-    const av = document.querySelector('ul.toolbar li.avatar');
-    const r = av && av.getBoundingClientRect();
-    if (!isPDA() && window.innerWidth >= DESKTOP_MIN_WIDTH) {
-      // The gear's longer name would not fit, so only the targets button is labelled.
-      if (settings.targetIcon) label.style.display = 'block';
-      return DESKTOP_STYLE;
-    }
-    if (!av) return phoneStyle();
-    const gap = 4;
-    if (!r.width || r.right + gap + 30 > window.innerWidth - 4) return phoneStyle();
+  // The "Information" bar is only located, to place the icon over it; nothing is read from it or added to it.
+  let infoBar = null;
+  function findInfoBar() {
+    if (infoBar && infoBar.isConnected) return infoBar;
+    const root = document.querySelector('#sidebarroot') || document.querySelector('#sidebar');
+    let el = root && [...root.querySelectorAll('h1,h2,h3,h4,h5,div,span,p')].find(
+      (e) => e.children.length === 0 && e.textContent.trim() === 'Information');
+    while (el && el !== root && el.getBoundingClientRect().width < 150) el = el.parentElement;
+    infoBar = el || null;
+    return infoBar;
+  }
+  function overElement(el, leftOf, topOf) {
     let fixed = false;
-    for (let e = av; e && e !== document.documentElement; e = e.parentElement) {
+    for (let e = el; e && e !== document.documentElement; e = e.parentElement) {
       if (getComputedStyle(e).position === 'fixed') { fixed = true; break; }
     }
-    const top = Math.round(r.top + (r.height - 30) / 2) + (fixed ? 0 : window.scrollY);
-    const left = Math.round(r.right + gap) + (fixed ? 0 : window.scrollX);
-    return 'position:' + (fixed ? 'fixed' : 'absolute') + ';top:' + top + 'px;left:' + left + 'px;' + LINK_BASE;
+    return 'position:' + (fixed ? 'fixed' : 'absolute') + ';top:' + Math.round(topOf + (fixed ? 0 : window.scrollY)) +
+      'px;left:' + Math.round(leftOf + (fixed ? 0 : window.scrollX)) + 'px;' + LINK_BASE;
+  }
+  function linkStyle() {
+    setIconSize(18);
+    if (!isPDA() && window.innerWidth >= SIDEBAR_MIN_WIDTH) {
+      const bar = findInfoBar();
+      const b = bar && bar.getBoundingClientRect();
+      if (b && b.width) return overElement(bar, b.right - 30 - SIDEBAR_INSET_PX, b.top + (b.height - 30) / 2);
+    }
+    const av = document.querySelector('ul.toolbar li.avatar');
+    if (!av) return phoneStyle();
+    const r = av.getBoundingClientRect();
+    const gap = isPDA() ? 4 : DESKTOP_GAP_PX;
+    if (!r.width || r.right + gap + 30 > window.innerWidth - 4) return phoneStyle();
+    if (!isPDA()) setIconSize(DESKTOP_ICON_PX);
+    return overElement(av, r.right + gap, r.top + (r.height - 30) / 2);
   }
 
   function ensureLink() {
